@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -160,8 +162,128 @@ class ExampleRobolectricTest {
     assertEquals(true, vm.chatState.value.activeBoutId != null)
     assertEquals(com.example.online.OnlineBoutPhase.PRESENTATION, vm.fightState.value.phase)
     assertEquals("Lucas", vm.fightState.value.oppName)
+    assertEquals(com.example.model.FighterRoster.byId("bruno").hairStyle, vm.fightState.value.oppHairStyle)
 
     vm.exitFightToChat()
     assertEquals(null, vm.chatState.value.activeBoutId)
+  }
+
+  @Test
+  fun `first person 1v1 movement keeps fighters face to face without clipping`() {
+    // Host at -0.35 moving toward guest at +0.35 stops at +0.07 (0.28 min separation)
+    val hostForward = com.example.online.clampOnlineStep(myPosX = -0.35f, oppPosX = 0.35f, moveStep = 1.5f)
+    assertEquals(0.07f, hostForward, 0.001f)
+
+    // Guest at +0.35 moving toward host at -0.35 stops at -0.07 (0.28 min separation)
+    val guestForward = com.example.online.clampOnlineStep(myPosX = 0.35f, oppPosX = -0.35f, moveStep = -1.5f)
+    assertEquals(-0.07f, guestForward, 0.001f)
+  }
+
+  @Test
+  fun `glove customization resolves custom colors, logos, and uppercase 10-char text`() {
+    val baseGlove = com.example.model.GloveShopCatalog.byId("cobalt_flash")
+    val defaultCustom = com.example.model.GloveCustomization(
+      useCustomColors = false,
+      primaryColorIndex = 4,
+      trimColorIndex = 1,
+      logo = com.example.model.GloveLogo.CROWN,
+      customText = "  mi texto largo 123  "
+    )
+    assertEquals(baseGlove.primaryColor, defaultCustom.resolvedPrimaryColor(baseGlove))
+    assertEquals(baseGlove.trimColor, defaultCustom.resolvedTrimColor(baseGlove))
+    assertEquals("MI TEXTO L", defaultCustom.cleanText())
+
+    val customColorSpec = defaultCustom.copy(useCustomColors = true)
+    assertEquals(com.example.model.GloveCustomCatalog.primaryColors[4].color, customColorSpec.resolvedPrimaryColor(baseGlove))
+    assertEquals(com.example.model.GloveCustomCatalog.trimColors[1].color, customColorSpec.resolvedTrimColor(baseGlove))
+    assertEquals(com.example.model.GloveLogo.CMB, com.example.model.GloveLogo.byId("cmb"))
+    assertEquals(com.example.model.GloveLogo.NONE, com.example.model.GloveLogo.byId("unknown"))
+  }
+
+  @Test
+  fun `cmb tournaments catalog exposes silver, diamond, and eternal belts with 3-bout brackets`() {
+    val tournaments = com.example.model.CmbTournamentCatalog.tournaments
+    assertEquals(3, tournaments.size)
+    assertEquals(
+      listOf(
+        com.example.model.CmbBeltTier.SILVER,
+        com.example.model.CmbBeltTier.DIAMOND,
+        com.example.model.CmbBeltTier.ETERNAL
+      ),
+      tournaments.map { it.tier }
+    )
+    assertEquals(listOf("mateo", "viktor", "bruno"), com.example.model.CmbTournamentCatalog.byId("cmb_silver").opponentIds)
+    assertEquals(listOf("viktor", "brandon", "bruno"), com.example.model.CmbTournamentCatalog.byId("cmb_diamond").opponentIds)
+    assertEquals(listOf("brandon", "bruno", "diego"), com.example.model.CmbTournamentCatalog.byId("cmb_eternal").opponentIds)
+    assertEquals(500, com.example.model.CmbTournamentCatalog.byId("cmb_silver").prizeCoins)
+    assertEquals(1000, com.example.model.CmbTournamentCatalog.byId("cmb_diamond").prizeCoins)
+    assertEquals(2000, com.example.model.CmbTournamentCatalog.byId("cmb_eternal").prizeCoins)
+  }
+
+  @Test
+  fun `settings repository persists glove customization and cmb tournament progress`(): Unit = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = com.example.data.SettingsRepository(context)
+
+    val savedGlove = com.example.model.GloveCustomization(
+      useCustomColors = true,
+      primaryColorIndex = 4,
+      trimColorIndex = 1,
+      logo = com.example.model.GloveLogo.CMB,
+      customText = "CAMPEÓN"
+    )
+    repo.saveGloveCustomization(savedGlove)
+    val loadedGlove = repo.gloveCustomizationFlow.first()
+    assertEquals(true, loadedGlove.useCustomColors)
+    assertEquals(4, loadedGlove.primaryColorIndex)
+    assertEquals(1, loadedGlove.trimColorIndex)
+    assertEquals(com.example.model.GloveLogo.CMB, loadedGlove.logo)
+    assertEquals("CAMPEÓN", loadedGlove.customText)
+
+    repo.startOrResetTournament("cmb_diamond")
+    repo.advanceTournamentStage("cmb_diamond", 2)
+    val midProgress = repo.tournamentProgressFlow.first()
+    assertEquals("cmb_diamond", midProgress.activeTournamentId)
+    assertEquals(2, midProgress.currentStageIndex)
+    assertEquals(false, midProgress.eliminated)
+
+    val initialCoins = repo.economyFlow.first().coins
+    repo.completeTournamentAndUnlockBelt(com.example.model.CmbBeltTier.DIAMOND, bonusCoins = 1000)
+    val finalProgress = repo.tournamentProgressFlow.first()
+    val finalCoins = repo.economyFlow.first().coins
+    assertEquals(true, finalProgress.earnedBeltIds.contains("cmb_diamond"))
+    assertEquals(null, finalProgress.activeTournamentId)
+    assertEquals(initialCoins + 1000, finalCoins)
+  }
+
+  @Test
+  fun `chat arena syncs opponent custom glove logo and text into online fight state`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val vm = com.example.chat.ChatArenaViewModel(
+      soundEngine = com.example.audio.BoxingSoundEngine(context),
+      soundEnabled = { false },
+      hapticsEnabled = { false }
+    )
+
+    vm.handleProtocolJson(
+      org.json.JSONObject().apply {
+        put("type", "CHALLENGE")
+        put("senderId", "friend_custom")
+        put("challengeId", "ch_custom")
+        put("name", "Mateo")
+        put("rounds", 3)
+        put("charId", "mateo")
+        put("gloveId", "classic_red")
+        put("gloveArgb", 0xFF0A8A43.toInt())
+        put("trimArgb", 0xFFFFB800.toInt())
+        put("gloveLogo", "crown")
+        put("gloveText", "EL REY")
+      }
+    )
+
+    vm.acceptIncomingChallenge()
+    val fight = vm.fightState.value
+    assertEquals(com.example.model.GloveLogo.CROWN, fight.oppGloveLogo)
+    assertEquals("EL REY", fight.oppGloveText)
   }
 }

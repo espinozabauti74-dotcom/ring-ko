@@ -3,6 +3,7 @@ package com.example.chat
 import androidx.compose.ui.graphics.toArgb
 import com.example.model.BoxerAppearance
 import com.example.model.FighterRoster
+import com.example.model.GloveCustomization
 import com.example.model.GloveShopCatalog
 import kotlin.random.Random
 
@@ -16,6 +17,8 @@ data class ChatRoomMember(
     val trunksArgb: Int,
     val gloveArgb: Int,
     val trimArgb: Int,
+    val gloveLogoId: String = "none",
+    val gloveText: String = "",
     val lastSeenMs: Long
 )
 
@@ -40,7 +43,9 @@ data class ChatChallenge(
     val hairArgb: Int,
     val trunksArgb: Int,
     val gloveArgb: Int,
-    val trimArgb: Int
+    val trimArgb: Int,
+    val gloveLogoId: String = "none",
+    val gloveText: String = ""
 )
 
 data class ChatRoomUiState(
@@ -80,6 +85,7 @@ object ChatCodeGenerator {
         gloveId: String,
         characterId: String,
         appearance: BoxerAppearance,
+        gloveCustomization: GloveCustomization = GloveCustomization(),
         nowMs: Long = System.currentTimeMillis()
     ): ChatRoomMember {
         val glove = GloveShopCatalog.byId(gloveId)
@@ -92,8 +98,10 @@ object ChatCodeGenerator {
                 skinArgb = appearance.resolvedSkinColor().toArgb(),
                 hairArgb = appearance.resolvedHairColor().toArgb(),
                 trunksArgb = appearance.resolvedTrunksColor().toArgb(),
-                gloveArgb = glove.primaryColor.toArgb(),
-                trimArgb = glove.trimColor.toArgb(),
+                gloveArgb = gloveCustomization.resolvedPrimaryColor(glove).toArgb(),
+                trimArgb = gloveCustomization.resolvedTrimColor(glove).toArgb(),
+                gloveLogoId = gloveCustomization.logo.id,
+                gloveText = gloveCustomization.cleanText(),
                 lastSeenMs = nowMs
             )
         }
@@ -108,6 +116,8 @@ object ChatCodeGenerator {
             trunksArgb = fighter.trunksColor.toArgb(),
             gloveArgb = fighter.gloveColor.toArgb(),
             trimArgb = fighter.accentColor.toArgb(),
+            gloveLogoId = gloveCustomization.logo.id,
+            gloveText = gloveCustomization.cleanText(),
             lastSeenMs = nowMs
         )
     }

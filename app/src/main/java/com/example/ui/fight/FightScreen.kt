@@ -76,6 +76,7 @@ import com.example.model.FightUiState
 import com.example.model.HandSide
 import com.example.model.MatchOutcome
 import com.example.model.PunchType
+import com.example.ui.components.CmbBeltGraphic
 import com.example.ui.components.FighterAvatarBadge
 import com.example.ui.components.GlovePreviewBadge
 import com.example.ui.hub.RingGuideDialog
@@ -105,7 +106,8 @@ fun FightScreen(
     onMashGetUp: () -> Unit,
     onTogglePause: () -> Unit,
     onRematch: () -> Unit,
-    onExitToHub: () -> Unit
+    onExitToHub: () -> Unit,
+    onNextTournamentBout: (() -> Unit)? = null
 ) {
     var showGuideInPause by remember { mutableStateOf(false) }
 
@@ -371,6 +373,7 @@ fun FightScreen(
             MatchResultOverlay(
                 state = state,
                 onRematch = onRematch,
+                onNextTournamentBout = onNextTournamentBout,
                 onExit = onExitToHub
             )
         }
@@ -432,7 +435,11 @@ private fun PresentationOverlay(
                 ) {
                     when (state.presentationStep) {
                         1 -> FighterAvatarBadge(fighter = state.fighter, size = 64.dp)
-                        2 -> GlovePreviewBadge(glove = state.equippedGlove, size = 64.dp)
+                        2 -> GlovePreviewBadge(
+                            glove = state.equippedGlove,
+                            size = 64.dp,
+                            customization = state.gloveCustomization
+                        )
                         else -> Icon(
                             imageVector = Icons.Default.EmojiEvents,
                             contentDescription = null,
@@ -1072,15 +1079,18 @@ private fun PauseOverlay(
 private fun MatchResultOverlay(
     state: FightUiState,
     onRematch: () -> Unit,
+    onNextTournamentBout: (() -> Unit)?,
     onExit: () -> Unit
 ) {
     val outcome = state.outcome ?: return
     val isVictory = outcome == MatchOutcome.KO_WIN || outcome == MatchOutcome.DECISION_WIN
-    val title = when (outcome) {
-        MatchOutcome.KO_WIN -> "¡VICTORIA POR KO!"
-        MatchOutcome.DECISION_WIN -> "¡DECISIÓN UNÁNIME!"
-        MatchOutcome.KO_LOSS -> "DERROTA POR KO"
-        MatchOutcome.DECISION_LOSS -> "DERROTA POR PUNTOS"
+    val wonBelt = state.wonCmbBelt
+    val title = when {
+        wonBelt != null -> "¡CAMPEÓN CMB!"
+        outcome == MatchOutcome.KO_WIN -> "¡VICTORIA POR KO!"
+        outcome == MatchOutcome.DECISION_WIN -> "¡DECISIÓN UNÁNIME!"
+        outcome == MatchOutcome.KO_LOSS -> "DERROTA POR KO"
+        else -> "DERROTA POR PUNTOS"
     }
     val accent = if (isVictory) ChampionshipGold else CrimsonCorner
 
@@ -1103,12 +1113,28 @@ private fun MatchResultOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(24.dp)
             ) {
-                Icon(
-                    imageVector = if (isVictory) Icons.Default.EmojiEvents else Icons.Default.SportsMma,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(48.dp)
-                )
+                if (wonBelt != null) {
+                    CmbBeltGraphic(
+                        tier = wonBelt,
+                        unlocked = true,
+                        width = 180.dp,
+                        height = 76.dp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = wonBelt.beltName.uppercase(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = StaminaEmerald,
+                        textAlign = TextAlign.Center
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isVictory) Icons.Default.EmojiEvents else Icons.Default.SportsMma,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(48.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = title,
@@ -1116,6 +1142,14 @@ private fun MatchResultOverlay(
                     color = accent,
                     textAlign = TextAlign.Center
                 )
+                if (!state.tournamentStageLabel.isNullOrBlank()) {
+                    Text(
+                        text = state.tournamentStageLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StaminaEmerald,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 Text(
                     text = "vs ${state.fighter.name} \"${state.fighter.nickname}\"",
                     style = MaterialTheme.typography.bodyLarge,
@@ -1160,24 +1194,46 @@ private fun MatchResultOverlay(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                Button(
-                    onClick = onRematch,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ChampionshipGold,
-                        contentColor = ArenaObsidian
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("rematch_button")
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.btn_rematch), style = MaterialTheme.typography.labelLarge)
+                if (state.tournamentCanAdvance && onNextTournamentBout != null) {
+                    Button(
+                        onClick = onNextTournamentBout,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = StaminaEmerald,
+                            contentColor = ArenaObsidian
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("next_tournament_bout_button")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("SIGUIENTE RONDA DEL TORNEO", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else {
+                    Button(
+                        onClick = onRematch,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ChampionshipGold,
+                            contentColor = ArenaObsidian
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("rematch_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (state.tournamentId != null && !isVictory) "REINTENTAR TORNEO" else stringResource(R.string.btn_rematch),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedButton(
                     onClick = onExit,

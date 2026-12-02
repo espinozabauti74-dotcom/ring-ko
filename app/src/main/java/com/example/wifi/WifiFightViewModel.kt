@@ -9,10 +9,14 @@ import com.example.audio.BoxingSoundEngine
 import com.example.model.BoxerAppearance
 import com.example.model.CalloutTone
 import com.example.model.FighterRoster
+import com.example.model.GloveCustomization
+import com.example.model.GloveLogo
 import com.example.model.GloveShopCatalog
+import com.example.model.HairStyle
 import com.example.model.PunchType
 import com.example.online.OnlineBoutPhase
 import com.example.online.OnlineFightUiState
+import com.example.online.clampOnlineStep
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,13 +63,14 @@ class WifiFightViewModel(
         myGloveId: String,
         rounds: Int,
         characterId: String = "custom",
-        appearance: BoxerAppearance = BoxerAppearance()
+        appearance: BoxerAppearance = BoxerAppearance(),
+        gloveCustomization: GloveCustomization = GloveCustomization()
     ) {
-        val key = "host:$myName:$myGloveId:$rounds:$characterId:${appearance.skinToneIndex}:${appearance.hairColorIndex}:${appearance.trunksColorIndex}"
+        val key = "host:$myName:$myGloveId:$rounds:$characterId:${appearance.skinToneIndex}:${appearance.hairColorIndex}:${appearance.trunksColorIndex}:${gloveCustomization.hashCode()}"
         if (startedKey == key && _uiState.value.phase != OnlineBoutPhase.ERROR) return
         resetCounters(key)
 
-        val localProfile = buildLocalProfile(myName, myGloveId, characterId, appearance)
+        val localProfile = buildLocalProfile(myName, myGloveId, characterId, appearance, gloveCustomization)
         val myGlove = GloveShopCatalog.byId(myGloveId)
         _uiState.value = OnlineFightUiState(
             matchId = "WI-FI",
@@ -82,7 +87,9 @@ class WifiFightViewModel(
             myHairColor = Color(localProfile.hairArgb),
             myTrunksColor = Color(localProfile.trunksArgb),
             myGloveColorOverride = Color(localProfile.gloveArgb),
-            myGloveTrimOverride = Color(localProfile.trimArgb)
+            myGloveTrimOverride = Color(localProfile.trimArgb),
+            myGloveLogo = GloveLogo.byId(localProfile.gloveLogoId),
+            myGloveText = localProfile.gloveText
         )
 
         transport.startHost(
@@ -124,13 +131,14 @@ class WifiFightViewModel(
         myName: String,
         myGloveId: String,
         characterId: String = "custom",
-        appearance: BoxerAppearance = BoxerAppearance()
+        appearance: BoxerAppearance = BoxerAppearance(),
+        gloveCustomization: GloveCustomization = GloveCustomization()
     ) {
-        val key = "guest:$hostIp:$port:$myName:$myGloveId:$characterId:${appearance.skinToneIndex}:${appearance.hairColorIndex}:${appearance.trunksColorIndex}"
+        val key = "guest:$hostIp:$port:$myName:$myGloveId:$characterId:${appearance.skinToneIndex}:${appearance.hairColorIndex}:${appearance.trunksColorIndex}:${gloveCustomization.hashCode()}"
         if (startedKey == key && _uiState.value.phase != OnlineBoutPhase.ERROR) return
         resetCounters(key)
 
-        val localProfile = buildLocalProfile(myName, myGloveId, characterId, appearance)
+        val localProfile = buildLocalProfile(myName, myGloveId, characterId, appearance, gloveCustomization)
         val myGlove = GloveShopCatalog.byId(myGloveId)
         _uiState.value = OnlineFightUiState(
             matchId = "WI-FI",
@@ -147,7 +155,9 @@ class WifiFightViewModel(
             myHairColor = Color(localProfile.hairArgb),
             myTrunksColor = Color(localProfile.trunksArgb),
             myGloveColorOverride = Color(localProfile.gloveArgb),
-            myGloveTrimOverride = Color(localProfile.trimArgb)
+            myGloveTrimOverride = Color(localProfile.trimArgb),
+            myGloveLogo = GloveLogo.byId(localProfile.gloveLogoId),
+            myGloveText = localProfile.gloveText
         )
 
         transport.startGuest(
@@ -175,7 +185,8 @@ class WifiFightViewModel(
         playerName: String,
         gloveId: String,
         characterId: String,
-        appearance: BoxerAppearance
+        appearance: BoxerAppearance,
+        gloveCustomization: GloveCustomization
     ): WifiPeerProfile {
         val glove = GloveShopCatalog.byId(gloveId)
         if (characterId == "custom" || characterId.isBlank()) {
@@ -186,8 +197,10 @@ class WifiFightViewModel(
                 skinArgb = appearance.resolvedSkinColor().toArgb(),
                 hairArgb = appearance.resolvedHairColor().toArgb(),
                 trunksArgb = appearance.resolvedTrunksColor().toArgb(),
-                gloveArgb = glove.primaryColor.toArgb(),
-                trimArgb = glove.trimColor.toArgb()
+                gloveArgb = gloveCustomization.resolvedPrimaryColor(glove).toArgb(),
+                trimArgb = gloveCustomization.resolvedTrimColor(glove).toArgb(),
+                gloveLogoId = gloveCustomization.logo.id,
+                gloveText = gloveCustomization.cleanText()
             )
         }
         val fighter = FighterRoster.byId(characterId)
@@ -199,7 +212,9 @@ class WifiFightViewModel(
             hairArgb = fighter.hairColor.toArgb(),
             trunksArgb = fighter.trunksColor.toArgb(),
             gloveArgb = fighter.gloveColor.toArgb(),
-            trimArgb = fighter.accentColor.toArgb()
+            trimArgb = fighter.accentColor.toArgb(),
+            gloveLogoId = gloveCustomization.logo.id,
+            gloveText = gloveCustomization.cleanText()
         )
     }
 
@@ -229,6 +244,11 @@ class WifiFightViewModel(
         syncSoundPrefs()
         soundEngine.playPresentationFanfare()
         soundEngine.announceReferee("${_uiState.value.myName} contra ${oppProfile.name}, ¡combate a $rounds rounds!")
+        val oppHairStyle = if (oppProfile.characterId == "custom" || oppProfile.characterId.isBlank()) {
+            HairStyle.FADE_WAVES
+        } else {
+            FighterRoster.byId(oppProfile.characterId).hairStyle
+        }
         _uiState.update {
             it.copy(
                 phase = OnlineBoutPhase.PRESENTATION,
@@ -238,6 +258,10 @@ class WifiFightViewModel(
                 oppHairColor = Color(oppProfile.hairArgb),
                 oppTrunksColor = Color(oppProfile.trunksArgb),
                 oppGloveColorOverride = Color(oppProfile.gloveArgb),
+                oppHairStyle = oppHairStyle,
+                oppGloveTrimOverride = Color(oppProfile.trimArgb),
+                oppGloveLogo = GloveLogo.byId(oppProfile.gloveLogoId),
+                oppGloveText = oppProfile.gloveText,
                 maxRounds = rounds,
                 currentRound = 1,
                 roundTimeMs = 35_000L,
@@ -467,7 +491,7 @@ class WifiFightViewModel(
                 }
 
                 val moveStep = moveDir * (dt / 1000f) * 1.15f
-                val nextPos = (s.myPosX + moveStep).coerceIn(-0.88f, 0.88f)
+                val nextPos = clampOnlineStep(s.myPosX, s.oppPosX, moveStep)
                 val staminaRate = if (s.myGuarding) 5f else 18f
                 val nextStamina = (s.myStamina + staminaRate * (dt / 1000f)).coerceIn(0f, 100f)
 

@@ -78,8 +78,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.UserSettings
 import com.example.model.BoxerAppearance
+import com.example.model.CmbTournamentProgress
 import com.example.model.FighterProfile
 import com.example.model.FighterRoster
+import com.example.model.GloveCustomization
 import com.example.model.GloveItem
 import com.example.model.GloveShopCatalog
 import com.example.model.PlayerEconomy
@@ -109,9 +111,13 @@ fun HubScreen(
     economy: PlayerEconomy,
     settings: UserSettings,
     appearance: BoxerAppearance,
+    gloveCustomization: GloveCustomization = GloveCustomization(),
+    tournamentProgress: CmbTournamentProgress = CmbTournamentProgress(),
     chatRoomState: ChatRoomUiState,
     onAuthSuccess: () -> Unit,
     onStartFight: (String) -> Unit,
+    onStartTournamentBout: (String, Boolean) -> Unit = { _, _ -> },
+    onResetTournament: (String) -> Unit = {},
     onStartVersus: (String, Int) -> Unit,
     onEnterOnlineMatch: (String) -> Unit,
     onHostWifiMatch: (Int, String) -> Unit,
@@ -128,11 +134,13 @@ fun HubScreen(
     onDeclineChatChallenge: () -> Unit,
     onBuyOrEquipGlove: (GloveItem) -> Unit,
     onUpdateAppearance: (BoxerAppearance) -> Unit,
+    onUpdateGloveCustomization: (GloveCustomization) -> Unit = {},
     onSavePlayerName: (String) -> Unit,
     onToggleSound: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit
 ) {
     var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Combate, 1 = Versus, 2 = Chats, 3 = Skins, 4 = Tienda
+    var skinsSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Boxeador, 1 = Guantes
     var selectedFighterId by rememberSaveable { mutableStateOf(FighterRoster.fighters.first().id) }
     var showSettings by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
@@ -367,10 +375,17 @@ fun HubScreen(
                 0 -> FightHubTab(
                     sessionRecord = sessionRecord,
                     economy = economy,
+                    gloveCustomization = gloveCustomization,
+                    tournamentProgress = tournamentProgress,
                     selectedFighter = selectedFighter,
                     onSelectFighter = { selectedFighterId = it },
                     onStartFight = onStartFight,
-                    onOpenShop = { activeTab = 4 }
+                    onStartTournamentBout = onStartTournamentBout,
+                    onResetTournament = onResetTournament,
+                    onOpenGloveStudio = {
+                        skinsSubTab = 1
+                        activeTab = 3
+                    }
                 )
                 1 -> MultiplayerHubTab(
                     currentUser = currentUser,
@@ -403,11 +418,20 @@ fun HubScreen(
                     playerName = settings.playerName,
                     appearance = appearance,
                     equippedGlove = economy.equippedGlove,
-                    onUpdateAppearance = onUpdateAppearance
+                    gloveCustomization = gloveCustomization,
+                    selectedSubTab = skinsSubTab,
+                    onSelectSubTab = { skinsSubTab = it },
+                    onUpdateAppearance = onUpdateAppearance,
+                    onUpdateGloveCustomization = onUpdateGloveCustomization
                 )
                 else -> GloveShopTab(
                     economy = economy,
-                    onBuyOrEquipGlove = onBuyOrEquipGlove
+                    gloveCustomization = gloveCustomization,
+                    onBuyOrEquipGlove = onBuyOrEquipGlove,
+                    onOpenGloveStudio = {
+                        skinsSubTab = 1
+                        activeTab = 3
+                    }
                 )
             }
         }
@@ -484,12 +508,77 @@ private fun MenuTabButton(
 private fun FightHubTab(
     sessionRecord: SessionRecord,
     economy: PlayerEconomy,
+    gloveCustomization: GloveCustomization,
+    tournamentProgress: CmbTournamentProgress,
     selectedFighter: FighterProfile,
     onSelectFighter: (String) -> Unit,
     onStartFight: (String) -> Unit,
-    onOpenShop: () -> Unit
+    onStartTournamentBout: (String, Boolean) -> Unit,
+    onResetTournament: (String) -> Unit,
+    onOpenGloveStudio: () -> Unit
 ) {
+    var combateMode by rememberSaveable { mutableIntStateOf(0) } // 0 = Pelea Rápida, 1 = Torneos CMB
+
     Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        ) {
+            listOf(
+                Triple(0, "PELEA RÁPIDA", "combate_mode_quick"),
+                Triple(1, "TORNEOS CMB (${tournamentProgress.earnedBeltIds.size}/3)", "combate_mode_tournaments")
+            ).forEach { (idx, label, tag) ->
+                val selected = combateMode == idx
+                OutlinedButton(
+                    onClick = { combateMode = idx },
+                    border = BorderStroke(
+                        1.5.dp,
+                        if (selected) (if (idx == 1) StaminaEmerald else ChampionshipGold) else ArenaBorder
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selected) {
+                            (if (idx == 1) StaminaEmerald else ChampionshipGold).copy(alpha = 0.16f)
+                        } else ArenaCard,
+                        contentColor = if (selected) {
+                            if (idx == 1) StaminaEmerald else ChampionshipGold
+                        } else ChalkWhite
+                    ),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag(tag)
+                ) {
+                    Icon(
+                        imageVector = if (idx == 1) Icons.Default.EmojiEvents else Icons.Default.SportsMma,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (combateMode == 1) {
+            CmbTournamentsSection(
+                progress = tournamentProgress,
+                onStartTournamentBout = onStartTournamentBout,
+                onResetTournament = onResetTournament
+            )
+            return
+        }
+
         Column(modifier = Modifier.padding(horizontal = 20.dp)) {
             Surface(
                 color = ArenaCard.copy(alpha = 0.92f),
@@ -525,17 +614,21 @@ private fun FightHubTab(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(ArenaCardElevated)
-                            .clickable(onClick = onOpenShop)
+                            .clickable(onClick = onOpenGloveStudio)
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        GlovePreviewBadge(glove = economy.equippedGlove, size = 28.dp)
+                        GlovePreviewBadge(
+                            glove = economy.equippedGlove,
+                            size = 28.dp,
+                            customization = gloveCustomization
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Column {
                             Text("EQUIPADOS", style = MaterialTheme.typography.labelSmall, color = MutedSteel)
                             Text(
                                 text = economy.equippedGlove.name,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = economy.equippedGlove.glowColor,
+                                color = gloveCustomization.resolvedPrimaryColor(economy.equippedGlove),
                                 maxLines = 1
                             )
                         }
@@ -604,7 +697,9 @@ private fun FightHubTab(
 @Composable
 private fun GloveShopTab(
     economy: PlayerEconomy,
-    onBuyOrEquipGlove: (GloveItem) -> Unit
+    gloveCustomization: GloveCustomization,
+    onBuyOrEquipGlove: (GloveItem) -> Unit,
+    onOpenGloveStudio: () -> Unit
 ) {
     LazyColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -618,22 +713,36 @@ private fun GloveShopTab(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "TIENDA DEL GIMNASIO",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = ChampionshipGold
-                        )
-                        Text(
-                            text = "Gana monedas peleando para desbloquear guantes con ventajas reales en el ring.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MutedSteel
-                        )
+                    Text(
+                        text = "TIENDA DEL GIMNASIO",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = ChampionshipGold
+                    )
+                    Text(
+                        text = "Gana monedas peleando para desbloquear guantes con ventajas reales en el ring.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSteel
+                    )
+                    OutlinedButton(
+                        onClick = onOpenGloveStudio,
+                        border = BorderStroke(1.5.dp, ChampionshipGold),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = ChampionshipGold.copy(alpha = 0.14f),
+                            contentColor = ChampionshipGold
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_glove_customizer_from_shop")
+                    ) {
+                        Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("PERSONALIZAR COLOR, LOGO Y TEXTO", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -662,7 +771,11 @@ private fun GloveShopTab(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        GlovePreviewBadge(glove = glove, size = 64.dp)
+                        GlovePreviewBadge(
+                            glove = glove,
+                            size = 64.dp,
+                            customization = if (equipped) gloveCustomization else null
+                        )
                         Spacer(modifier = Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(

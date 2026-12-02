@@ -58,11 +58,14 @@ import com.google.firebase.auth.auth
 object AppRoutes {
     const val HUB = "hub"
     const val FIGHT = "fight/{fighterId}"
+    const val TOURNAMENT_FIGHT = "tournament/{tournamentId}/{forceRestart}"
     const val VERSUS = "versus/{p2Name}/{rounds}"
     const val ONLINE_FIGHT = "online/{matchId}"
     const val WIFI_FIGHT = "wifi/{role}/{hostIp}/{port}/{rounds}/{charId}"
     const val CHAT_FIGHT = "chat_fight"
     fun fightRoute(fighterId: String): String = "fight/$fighterId"
+    fun tournamentRoute(tournamentId: String, forceRestart: Boolean): String =
+        "tournament/${Uri.encode(tournamentId)}/$forceRestart"
     fun versusRoute(p2Name: String, rounds: Int): String = "versus/${Uri.encode(p2Name)}/$rounds"
     fun onlineFightRoute(matchId: String): String = "online/${Uri.encode(matchId)}"
     fun wifiHostRoute(rounds: Int, charId: String): String =
@@ -120,6 +123,8 @@ fun RingKoApp(
     val economy by fightViewModel.economy.collectAsStateWithLifecycle()
     val settings by fightViewModel.settings.collectAsStateWithLifecycle()
     val appearance by fightViewModel.appearance.collectAsStateWithLifecycle()
+    val gloveCustomization by fightViewModel.gloveCustomization.collectAsStateWithLifecycle()
+    val tournamentProgress by fightViewModel.tournamentProgress.collectAsStateWithLifecycle()
     val fightState by fightViewModel.uiState.collectAsStateWithLifecycle()
     val versusState by versusViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -140,11 +145,12 @@ fun RingKoApp(
     val chatRoomState by chatArenaViewModel.chatState.collectAsStateWithLifecycle()
     val chatFightState by chatArenaViewModel.fightState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(settings.playerName, economy.equippedGloveId, appearance) {
+    LaunchedEffect(settings.playerName, economy.equippedGloveId, appearance, gloveCustomization) {
         chatArenaViewModel.syncPlayerConfig(
             playerName = settings.playerName,
             gloveId = economy.equippedGloveId,
-            appearance = appearance
+            appearance = appearance,
+            gloveCustomization = gloveCustomization
         )
     }
 
@@ -169,6 +175,8 @@ fun RingKoApp(
                 economy = economy,
                 settings = settings,
                 appearance = appearance,
+                gloveCustomization = gloveCustomization,
+                tournamentProgress = tournamentProgress,
                 chatRoomState = chatRoomState,
                 onAuthSuccess = { currentUser = auth.currentUser },
                 onStartFight = { fighterId ->
@@ -176,6 +184,12 @@ fun RingKoApp(
                         launchSingleTop = true
                     }
                 },
+                onStartTournamentBout = { tournamentId, forceRestart ->
+                    navController.navigate(AppRoutes.tournamentRoute(tournamentId, forceRestart)) {
+                        launchSingleTop = true
+                    }
+                },
+                onResetTournament = fightViewModel::resetTournament,
                 onStartVersus = { p2Name, rounds ->
                     navController.navigate(AppRoutes.versusRoute(p2Name, rounds)) {
                         launchSingleTop = true
@@ -201,7 +215,8 @@ fun RingKoApp(
                         roomTitle = title,
                         playerName = settings.playerName,
                         gloveId = economy.equippedGloveId,
-                        appearance = appearance
+                        appearance = appearance,
+                        gloveCustomization = gloveCustomization
                     )
                 },
                 onJoinChatRoom = { code ->
@@ -209,7 +224,8 @@ fun RingKoApp(
                         rawCode = code,
                         playerName = settings.playerName,
                         gloveId = economy.equippedGloveId,
-                        appearance = appearance
+                        appearance = appearance,
+                        gloveCustomization = gloveCustomization
                     )
                 },
                 onLeaveChatRoom = chatArenaViewModel::leaveChatRoom,
@@ -222,6 +238,7 @@ fun RingKoApp(
                 onDeclineChatChallenge = chatArenaViewModel::declineIncomingChallenge,
                 onBuyOrEquipGlove = fightViewModel::buyOrEquipGlove,
                 onUpdateAppearance = fightViewModel::updateAppearance,
+                onUpdateGloveCustomization = fightViewModel::updateGloveCustomization,
                 onSavePlayerName = fightViewModel::setPlayerName,
                 onToggleSound = fightViewModel::setSoundEnabled,
                 onToggleHaptics = fightViewModel::setHapticsEnabled
@@ -249,6 +266,39 @@ fun RingKoApp(
                 onMashGetUp = fightViewModel::mashGetUp,
                 onTogglePause = fightViewModel::togglePause,
                 onRematch = { fightViewModel.startMatch(fighterId) },
+                onExitToHub = {
+                    fightViewModel.stopMatch()
+                    navController.popBackStack()
+                }
+            )
+        }
+
+        composable(
+            route = AppRoutes.TOURNAMENT_FIGHT,
+            arguments = listOf(
+                navArgument("tournamentId") { type = NavType.StringType },
+                navArgument("forceRestart") { type = NavType.BoolType }
+            )
+        ) { backStackEntry ->
+            val tournamentId = backStackEntry.arguments?.getString("tournamentId") ?: "cmb_silver"
+            val forceRestart = backStackEntry.arguments?.getBoolean("forceRestart") ?: false
+            LaunchedEffect(tournamentId, forceRestart) {
+                fightViewModel.startTournamentMatch(tournamentId = tournamentId, forceRestart = forceRestart)
+            }
+
+            FightScreen(
+                state = fightState,
+                onThrowPunch = fightViewModel::throwPunch,
+                onSetGuard = fightViewModel::setGuard,
+                onDodge = fightViewModel::dodge,
+                onSetMoveInput = fightViewModel::setMoveInput,
+                onSkipPresentation = fightViewModel::skipPresentation,
+                onMashGetUp = fightViewModel::mashGetUp,
+                onTogglePause = fightViewModel::togglePause,
+                onRematch = { fightViewModel.startTournamentMatch(tournamentId = tournamentId, forceRestart = true) },
+                onNextTournamentBout = {
+                    fightViewModel.startTournamentMatch(tournamentId = tournamentId, forceRestart = false)
+                },
                 onExitToHub = {
                     fightViewModel.stopMatch()
                     navController.popBackStack()
@@ -396,14 +446,15 @@ fun RingKoApp(
                 }
             )
 
-            LaunchedEffect(role, hostIp, port, rounds, charId, settings.playerName, economy.equippedGloveId, appearance) {
+            LaunchedEffect(role, hostIp, port, rounds, charId, settings.playerName, economy.equippedGloveId, appearance, gloveCustomization) {
                 if (role == "host") {
                     wifiFightViewModel.startHost(
                         myName = settings.playerName,
                         myGloveId = economy.equippedGloveId,
                         rounds = rounds,
                         characterId = charId,
-                        appearance = appearance
+                        appearance = appearance,
+                        gloveCustomization = gloveCustomization
                     )
                 } else {
                     wifiFightViewModel.startGuest(
@@ -412,7 +463,8 @@ fun RingKoApp(
                         myName = settings.playerName,
                         myGloveId = economy.equippedGloveId,
                         characterId = charId,
-                        appearance = appearance
+                        appearance = appearance,
+                        gloveCustomization = gloveCustomization
                     )
                 }
             }

@@ -36,10 +36,12 @@ import com.example.model.EnemyAttackType
 import com.example.model.EnemyPhase
 import com.example.model.FightPhase
 import com.example.model.FightUiState
+import com.example.model.GloveLogo
 import com.example.model.HairStyle
 import com.example.model.HandSide
 import com.example.model.PlayerAction
 import com.example.model.PunchType
+import com.example.ui.components.drawGloveLogoAndText
 import com.example.ui.theme.ArenaObsidian
 import com.example.ui.theme.ArenaSlate
 import com.example.ui.theme.ChalkWhite
@@ -767,8 +769,13 @@ private fun DrawScope.drawPlayerGloves(
     }
 
     val glove = state.equippedGlove
+    val custom = state.gloveCustomization
     val playerGloveBase = w * 0.112f
-    val trimColor = if (state.counterWindowMs > 0L) ChampionshipGold else glove.trimColor
+    val primaryColor = custom.resolvedPrimaryColor(glove)
+    val baseTrim = custom.resolvedTrimColor(glove)
+    val trimColor = if (state.counterWindowMs > 0L) ChampionshipGold else baseTrim
+    val gloveLogo = custom.logo
+    val gloveText = custom.cleanText()
 
     if (guardAnim > 0.35f) {
         drawRoundRect(
@@ -795,8 +802,24 @@ private fun DrawScope.drawPlayerGloves(
         )
     }
 
-    drawBoxingGlove(leftPos, playerGloveBase * leftScale, glove.primaryColor, trimColor, isPlayer = true)
-    drawBoxingGlove(rightPos, playerGloveBase * rightScale, glove.primaryColor, trimColor, isPlayer = true)
+    drawBoxingGlove(
+        center = leftPos,
+        radius = playerGloveBase * leftScale,
+        color = primaryColor,
+        trimColor = trimColor,
+        isPlayer = true,
+        logo = gloveLogo,
+        customText = gloveText
+    )
+    drawBoxingGlove(
+        center = rightPos,
+        radius = playerGloveBase * rightScale,
+        color = primaryColor,
+        trimColor = trimColor,
+        isPlayer = true,
+        logo = gloveLogo,
+        customText = gloveText
+    )
 }
 
 private fun DrawScope.drawBoxingGlove(
@@ -804,7 +827,9 @@ private fun DrawScope.drawBoxingGlove(
     radius: Float,
     color: Color,
     trimColor: Color,
-    isPlayer: Boolean = false
+    isPlayer: Boolean = false,
+    logo: GloveLogo = GloveLogo.NONE,
+    customText: String = ""
 ) {
     val cuffY = if (isPlayer) center.y + radius * 0.65f else center.y + radius * 0.55f
     drawRoundRect(
@@ -823,8 +848,8 @@ private fun DrawScope.drawBoxingGlove(
         center = center
     )
     drawCircle(
-        color = Color.White.copy(alpha = 0.28f),
-        radius = radius * 0.32f,
+        color = Color.White.copy(alpha = 0.24f),
+        radius = radius * 0.30f,
         center = Offset(center.x - radius * 0.28f, center.y - radius * 0.30f)
     )
     drawCircle(
@@ -832,6 +857,14 @@ private fun DrawScope.drawBoxingGlove(
         radius = radius,
         center = center,
         style = Stroke(width = radius * 0.08f)
+    )
+    drawGloveLogoAndText(
+        center = center,
+        radius = radius * 0.90f,
+        primaryColor = color,
+        trimColor = trimColor,
+        logo = logo,
+        customText = customText
     )
 }
 

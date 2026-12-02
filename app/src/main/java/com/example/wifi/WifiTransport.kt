@@ -49,7 +49,9 @@ data class WifiPeerProfile(
     val hairArgb: Int = 0xFF4A2C1D.toInt(),
     val trunksArgb: Int = 0xFF1D4ED8.toInt(),
     val gloveArgb: Int = 0xFFE63946.toInt(),
-    val trimArgb: Int = 0xFFF8FAFC.toInt()
+    val trimArgb: Int = 0xFFF8FAFC.toInt(),
+    val gloveLogoId: String = "none",
+    val gloveText: String = ""
 )
 
 fun getLocalIpv4Addresses(): List<String> {
@@ -322,7 +324,9 @@ class WifiMatchTransport(
                     hairArgb = hello.optInt("hairArgb", 0xFF4A2C1D.toInt()),
                     trunksArgb = hello.optInt("trunksArgb", 0xFF1D4ED8.toInt()),
                     gloveArgb = hello.optInt("gloveArgb", 0xFF2563EB.toInt()),
-                    trimArgb = hello.optInt("trimArgb", 0xFF93C5FD.toInt())
+                    trimArgb = hello.optInt("trimArgb", 0xFF93C5FD.toInt()),
+                    gloveLogoId = hello.optString("gloveLogo", "none"),
+                    gloveText = hello.optString("gloveText", "").take(10)
                 )
 
                 sendJson(
@@ -336,6 +340,8 @@ class WifiMatchTransport(
                         put("trunksArgb", localProfile.trunksArgb)
                         put("gloveArgb", localProfile.gloveArgb)
                         put("trimArgb", localProfile.trimArgb)
+                        put("gloveLogo", localProfile.gloveLogoId)
+                        put("gloveText", localProfile.gloveText)
                         put("rounds", rounds)
                     }
                 )
@@ -393,6 +399,8 @@ class WifiMatchTransport(
                         put("trunksArgb", localProfile.trunksArgb)
                         put("gloveArgb", localProfile.gloveArgb)
                         put("trimArgb", localProfile.trimArgb)
+                        put("gloveLogo", localProfile.gloveLogoId)
+                        put("gloveText", localProfile.gloveText)
                     }
                 )
 
@@ -407,7 +415,9 @@ class WifiMatchTransport(
                     hairArgb = welcome.optInt("hairArgb", 0xFF4A2C1D.toInt()),
                     trunksArgb = welcome.optInt("trunksArgb", 0xFFD62828.toInt()),
                     gloveArgb = welcome.optInt("gloveArgb", 0xFFE63946.toInt()),
-                    trimArgb = welcome.optInt("trimArgb", 0xFFF8FAFC.toInt())
+                    trimArgb = welcome.optInt("trimArgb", 0xFFF8FAFC.toInt()),
+                    gloveLogoId = welcome.optString("gloveLogo", "none"),
+                    gloveText = welcome.optString("gloveText", "").take(10)
                 )
                 val rounds = if (welcome.optInt("rounds", 3) == 10) 10 else 3
 

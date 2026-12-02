@@ -6,10 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.BoxingSoundEngine
 import com.example.model.BoxerAppearance
 import com.example.model.CalloutTone
+import com.example.model.FighterRoster
+import com.example.model.GloveCustomization
+import com.example.model.GloveLogo
 import com.example.model.GloveShopCatalog
+import com.example.model.HairStyle
 import com.example.model.PunchType
 import com.example.online.OnlineBoutPhase
 import com.example.online.OnlineFightUiState
+import com.example.online.clampOnlineStep
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +52,7 @@ class ChatArenaViewModel(
     private var currentPlayerName: String = "Retador"
     private var currentGloveId: String = "classic_red"
     private var currentAppearance: BoxerAppearance = BoxerAppearance()
+    private var currentGloveCustomization: GloveCustomization = GloveCustomization()
 
     private var activeOpponentPeerId: String? = null
     private var moveDir: Float = 0f
@@ -67,14 +73,17 @@ class ChatArenaViewModel(
     fun syncPlayerConfig(
         playerName: String,
         gloveId: String,
-        appearance: BoxerAppearance
+        appearance: BoxerAppearance,
+        gloveCustomization: GloveCustomization = GloveCustomization()
     ) {
         val changed = currentPlayerName != playerName ||
             currentGloveId != gloveId ||
-            currentAppearance != appearance
+            currentAppearance != appearance ||
+            currentGloveCustomization != gloveCustomization
         currentPlayerName = playerName.trim().ifBlank { "Retador" }
         currentGloveId = gloveId
         currentAppearance = appearance
+        currentGloveCustomization = gloveCustomization
         if (changed && _chatState.value.isConnected) {
             broadcastPresence("PRESENCE")
         }
@@ -84,9 +93,10 @@ class ChatArenaViewModel(
         roomTitle: String,
         playerName: String,
         gloveId: String,
-        appearance: BoxerAppearance
+        appearance: BoxerAppearance,
+        gloveCustomization: GloveCustomization = GloveCustomization()
     ) {
-        syncPlayerConfig(playerName, gloveId, appearance)
+        syncPlayerConfig(playerName, gloveId, appearance, gloveCustomization)
         val code = ChatCodeGenerator.generateRoomCode(6)
         val cleanTitle = roomTitle.trim().ifBlank { "Sala de $currentPlayerName" }
         joinRoomInternal(code = code, title = cleanTitle, isCreator = true)
@@ -96,9 +106,10 @@ class ChatArenaViewModel(
         rawCode: String,
         playerName: String,
         gloveId: String,
-        appearance: BoxerAppearance
+        appearance: BoxerAppearance,
+        gloveCustomization: GloveCustomization = GloveCustomization()
     ) {
-        syncPlayerConfig(playerName, gloveId, appearance)
+        syncPlayerConfig(playerName, gloveId, appearance, gloveCustomization)
         val normalized = ChatCodeGenerator.normalizeCode(rawCode)
         if (normalized.length < 4) {
             _chatState.update {
@@ -117,7 +128,8 @@ class ChatArenaViewModel(
             playerName = currentPlayerName,
             gloveId = currentGloveId,
             characterId = _chatState.value.selectedCharacterId,
-            appearance = currentAppearance
+            appearance = currentAppearance,
+            gloveCustomization = currentGloveCustomization
         )
 
         _chatState.update {
@@ -308,6 +320,8 @@ class ChatArenaViewModel(
             trunksArgb = challenge.trunksArgb,
             gloveArgb = challenge.gloveArgb,
             trimArgb = challenge.trimArgb,
+            gloveLogoId = challenge.gloveLogoId,
+            gloveText = challenge.gloveText,
             lastSeenMs = System.currentTimeMillis()
         )
         _chatState.update {
@@ -414,7 +428,9 @@ class ChatArenaViewModel(
                     hairArgb = member.hairArgb,
                     trunksArgb = member.trunksArgb,
                     gloveArgb = member.gloveArgb,
-                    trimArgb = member.trimArgb
+                    trimArgb = member.trimArgb,
+                    gloveLogoId = member.gloveLogoId,
+                    gloveText = member.gloveText
                 )
                 _chatState.update { it.copy(incomingChallenge = challenge) }
                 appendSystemMessage("${member.name} lanzó un reto a ${challenge.rounds} rounds.")
@@ -513,6 +529,11 @@ class ChatArenaViewModel(
 
         val myGlove = GloveShopCatalog.byId(myProfile.gloveId)
         val oppGlove = GloveShopCatalog.byId(oppProfile.gloveId)
+        val oppHairStyle = if (oppProfile.characterId == "custom" || oppProfile.characterId.isBlank()) {
+            HairStyle.FADE_WAVES
+        } else {
+            FighterRoster.byId(oppProfile.characterId).hairStyle
+        }
 
         _fightState.value = OnlineFightUiState(
             matchId = _chatState.value.roomCode,
@@ -539,10 +560,16 @@ class ChatArenaViewModel(
             myTrunksColor = Color(myProfile.trunksArgb),
             myGloveColorOverride = Color(myProfile.gloveArgb),
             myGloveTrimOverride = Color(myProfile.trimArgb),
+            myGloveLogo = GloveLogo.byId(myProfile.gloveLogoId),
+            myGloveText = myProfile.gloveText,
             oppSkinColor = Color(oppProfile.skinArgb),
             oppHairColor = Color(oppProfile.hairArgb),
             oppTrunksColor = Color(oppProfile.trunksArgb),
-            oppGloveColorOverride = Color(oppProfile.gloveArgb)
+            oppGloveColorOverride = Color(oppProfile.gloveArgb),
+            oppHairStyle = oppHairStyle,
+            oppGloveTrimOverride = Color(oppProfile.trimArgb),
+            oppGloveLogo = GloveLogo.byId(oppProfile.gloveLogoId),
+            oppGloveText = oppProfile.gloveText
         )
 
         _chatState.update { it.copy(activeBoutId = boutId) }
@@ -719,7 +746,7 @@ class ChatArenaViewModel(
                 }
 
                 val moveStep = moveDir * (dt / 1000f) * 1.15f
-                val nextPos = (s.myPosX + moveStep).coerceIn(-0.88f, 0.88f)
+                val nextPos = clampOnlineStep(s.myPosX, s.oppPosX, moveStep)
                 val staminaRate = if (s.myGuarding) 5f else 18f
                 val nextStamina = (s.myStamina + staminaRate * (dt / 1000f)).coerceIn(0f, 100f)
 
@@ -1027,7 +1054,8 @@ class ChatArenaViewModel(
         playerName = currentPlayerName,
         gloveId = currentGloveId,
         characterId = _chatState.value.selectedCharacterId,
-        appearance = currentAppearance
+        appearance = currentAppearance,
+        gloveCustomization = currentGloveCustomization
     )
 
     private fun upsertMember(member: ChatRoomMember) {
@@ -1095,6 +1123,8 @@ class ChatArenaViewModel(
         put("trunksArgb", m.trunksArgb)
         put("gloveArgb", m.gloveArgb)
         put("trimArgb", m.trimArgb)
+        put("gloveLogo", m.gloveLogoId)
+        put("gloveText", m.gloveText)
     }
 
     private fun JSONObject.toMember(peerId: String): ChatRoomMember? {
@@ -1109,6 +1139,8 @@ class ChatArenaViewModel(
             trunksArgb = optInt("trunksArgb", 0xFF1D4ED8.toInt()),
             gloveArgb = optInt("gloveArgb", 0xFFE63946.toInt()),
             trimArgb = optInt("trimArgb", 0xFFF5B700.toInt()),
+            gloveLogoId = optString("gloveLogo", "none"),
+            gloveText = optString("gloveText", "").take(10),
             lastSeenMs = System.currentTimeMillis()
         )
     }

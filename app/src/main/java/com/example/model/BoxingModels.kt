@@ -6,6 +6,70 @@ enum class HairStyle {
     BUZZ, MOHAWK, FADE_WAVES, HEADBAND
 }
 
+enum class GloveLogo(val id: String, val label: String) {
+    NONE("none", "Sin Logo"),
+    STAR("star", "Estrella"),
+    LIGHTNING("lightning", "Rayo"),
+    CROWN("crown", "Corona"),
+    SHIELD("shield", "Escudo"),
+    CMB("cmb", "CMB"),
+    FLAME("flame", "Llama");
+
+    companion object {
+        fun byId(id: String?): GloveLogo = entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
+
+data class GloveCustomization(
+    val useCustomColors: Boolean = false,
+    val primaryColorIndex: Int = 0,
+    val trimColorIndex: Int = 0,
+    val logo: GloveLogo = GloveLogo.NONE,
+    val customText: String = ""
+) {
+    fun resolvedPrimaryColor(baseGlove: GloveItem): Color =
+        if (useCustomColors) {
+            GloveCustomCatalog.primaryColors[primaryColorIndex.coerceIn(0, GloveCustomCatalog.primaryColors.lastIndex)].color
+        } else {
+            baseGlove.primaryColor
+        }
+
+    fun resolvedTrimColor(baseGlove: GloveItem): Color =
+        if (useCustomColors) {
+            GloveCustomCatalog.trimColors[trimColorIndex.coerceIn(0, GloveCustomCatalog.trimColors.lastIndex)].color
+        } else {
+            baseGlove.trimColor
+        }
+
+    fun cleanText(): String = customText.trim().uppercase().take(10)
+}
+
+object GloveCustomCatalog {
+    val primaryColors: List<BoxerSkinOption> = listOf(
+        BoxerSkinOption("Rojo", Color(0xFFE63946)),
+        BoxerSkinOption("Negro", Color(0xFF18181B)),
+        BoxerSkinOption("Azul", Color(0xFF2563EB)),
+        BoxerSkinOption("Oro", Color(0xFFFFB800)),
+        BoxerSkinOption("Verde CMB", Color(0xFF0A8A43)),
+        BoxerSkinOption("Púrpura", Color(0xFF7C3AED)),
+        BoxerSkinOption("Blanco", Color(0xFFF1F5F9)),
+        BoxerSkinOption("Naranja", Color(0xFFEA580C)),
+        BoxerSkinOption("Rosa Neón", Color(0xFFEC4899)),
+        BoxerSkinOption("Plata", Color(0xFF94A3B8))
+    )
+
+    val trimColors: List<BoxerSkinOption> = listOf(
+        BoxerSkinOption("Blanco", Color(0xFFF8FAFC)),
+        BoxerSkinOption("Oro", Color(0xFFFFB800)),
+        BoxerSkinOption("Negro", Color(0xFF141418)),
+        BoxerSkinOption("Rojo", Color(0xFFEF4444)),
+        BoxerSkinOption("Azul", Color(0xFF60A5FA)),
+        BoxerSkinOption("Verde CMB", Color(0xFF10B981)),
+        BoxerSkinOption("Plata", Color(0xFFCBD5E1)),
+        BoxerSkinOption("Cian", Color(0xFF22D3EE))
+    )
+}
+
 data class GloveItem(
     val id: String,
     val name: String,
@@ -380,6 +444,13 @@ data class FightUiState(
     val playerName: String = "Retador",
     val fighter: FighterProfile = FighterRoster.fighters.first(),
     val equippedGlove: GloveItem = GloveShopCatalog.gloves.first(),
+    val gloveCustomization: GloveCustomization = GloveCustomization(),
+    val tournamentId: String? = null,
+    val tournamentTitle: String? = null,
+    val tournamentStageLabel: String? = null,
+    val tournamentSpeedMult: Float = 1.0f,
+    val tournamentCanAdvance: Boolean = false,
+    val wonCmbBelt: CmbBeltTier? = null,
     val phase: FightPhase = FightPhase.PRESENTATION,
     val previousPhaseBeforePause: FightPhase = FightPhase.FIGHTING,
     val presentationStep: Int = 0,
@@ -549,4 +620,111 @@ object BoxerSkinCatalog {
         )
     )
 }
+
+enum class CmbBeltTier(
+    val id: String,
+    val beltName: String,
+    val shortTitle: String,
+    val strapColor: Color,
+    val platePrimary: Color,
+    val plateAccent: Color
+) {
+    SILVER(
+        id = "cmb_silver",
+        beltName = "Cinturón Plata CMB",
+        shortTitle = "PLATA",
+        strapColor = Color(0xFF0A6E35),
+        platePrimary = Color(0xFFE2E8F0),
+        plateAccent = Color(0xFF64748B)
+    ),
+    DIAMOND(
+        id = "cmb_diamond",
+        beltName = "Cinturón Diamante CMB",
+        shortTitle = "DIAMANTE",
+        strapColor = Color(0xFF095E2E),
+        platePrimary = Color(0xFFE0F2FE),
+        plateAccent = Color(0xFF38BDF8)
+    ),
+    ETERNAL(
+        id = "cmb_eternal",
+        beltName = "Cinturón Eterno CMB",
+        shortTitle = "ETERNO",
+        strapColor = Color(0xFF074D25),
+        platePrimary = Color(0xFFFFC31F),
+        plateAccent = Color(0xFF18181B)
+    );
+
+    companion object {
+        fun byId(id: String?): CmbBeltTier? = entries.firstOrNull { it.id == id }
+    }
+}
+
+data class CmbTournamentSpec(
+    val tier: CmbBeltTier,
+    val title: String,
+    val subtitle: String,
+    val description: String,
+    val difficultyLabel: String,
+    val opponentIds: List<String>,
+    val stageRounds: List<Int>,
+    val hpMultipliers: List<Float>,
+    val speedBoosts: List<Float>,
+    val prizeCoins: Int
+) {
+    val id: String get() = tier.id
+}
+
+object CmbTournamentCatalog {
+    val stageLabels: List<String> = listOf("CUARTOS DE FINAL", "SEMIFINAL", "GRAN FINAL")
+
+    val tournaments: List<CmbTournamentSpec> = listOf(
+        CmbTournamentSpec(
+            tier = CmbBeltTier.SILVER,
+            title = "TORNEO PLATA CMB",
+            subtitle = "Eliminatoria Oficial • 3 Combates",
+            description = "Supera 3 combates seguidos en el cuadro oficial para conquistar el Cinturón Plata del CMB.",
+            difficultyLabel = "DIFÍCIL",
+            opponentIds = listOf("mateo", "viktor", "bruno"),
+            stageRounds = listOf(3, 3, 5),
+            hpMultipliers = listOf(0.95f, 1.05f, 1.15f),
+            speedBoosts = listOf(1.00f, 1.06f, 1.12f),
+            prizeCoins = 500
+        ),
+        CmbTournamentSpec(
+            tier = CmbBeltTier.DIAMOND,
+            title = "TORNEO DIAMANTE CMB",
+            subtitle = "Élite Internacional • 3 Combates",
+            description = "Cuadro de máxima exigencia ante rivales de acero y velocidad. Premia el Cinturón Diamante CMB.",
+            difficultyLabel = "MUY DIFÍCIL",
+            opponentIds = listOf("viktor", "brandon", "bruno"),
+            stageRounds = listOf(3, 5, 5),
+            hpMultipliers = listOf(1.10f, 1.18f, 1.28f),
+            speedBoosts = listOf(1.08f, 1.14f, 1.20f),
+            prizeCoins = 1000
+        ),
+        CmbTournamentSpec(
+            tier = CmbBeltTier.ETERNAL,
+            title = "TORNEO ETERNO CMB",
+            subtitle = "Gloria Inmortal • 3 Combates",
+            description = "El desafío definitivo del Consejo Mundial ante Brandon, Benja y Bautista Espinoza por el Cinturón Eterno.",
+            difficultyLabel = "LEYENDA CMB",
+            opponentIds = listOf("brandon", "bruno", "diego"),
+            stageRounds = listOf(3, 5, 7),
+            hpMultipliers = listOf(1.20f, 1.32f, 1.45f),
+            speedBoosts = listOf(1.14f, 1.22f, 1.30f),
+            prizeCoins = 2000
+        )
+    )
+
+    fun byId(id: String): CmbTournamentSpec =
+        tournaments.firstOrNull { it.id == id } ?: tournaments.first()
+}
+
+data class CmbTournamentProgress(
+    val earnedBeltIds: Set<String> = emptySet(),
+    val activeTournamentId: String? = null,
+    val currentStageIndex: Int = 0,
+    val eliminated: Boolean = false
+)
+
 

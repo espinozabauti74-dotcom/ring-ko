@@ -1,20 +1,14 @@
 package com.example.online
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,13 +22,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -49,19 +41,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.CalloutTone
 import com.example.model.PunchType
-import com.example.ui.components.drawPixelArtBoxer
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaCard
 import com.example.ui.theme.ArenaCardElevated
@@ -79,14 +65,12 @@ import com.example.ui.theme.ArenaObsidian
 import com.example.ui.theme.ArenaSlate
 import com.example.ui.theme.ChalkWhite
 import com.example.ui.theme.ChampionshipGold
-import com.example.ui.theme.CobaltCorner
 import com.example.ui.theme.CobaltGlow
 import com.example.ui.theme.CrimsonCorner
 import com.example.ui.theme.MutedSteel
 import com.example.ui.theme.StaminaEmerald
 import com.example.ui.theme.WarningAmber
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlin.math.abs
 
 @Composable
 fun OnlineFightScreen(
@@ -99,6 +83,7 @@ fun OnlineFightScreen(
     onExit: () -> Unit
 ) {
     BackHandler { onExit() }
+    var dodgeSwaySign by remember { mutableFloatStateOf(-1f) }
 
     Box(
         modifier = Modifier
@@ -223,16 +208,85 @@ fun OnlineFightScreen(
                 }
             }
 
-            // Ring Arena
+            // First-Person Ring Arena (same perspective on both devices)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                OnlineRingCanvas(
+                var dragX by remember { mutableFloatStateOf(0f) }
+                var dragY by remember { mutableFloatStateOf(0f) }
+                var swipeHandled by remember { mutableStateOf(false) }
+
+                OnlineFirstPersonRingCanvas(
                     state = state,
-                    modifier = Modifier.fillMaxSize()
+                    dodgeSwaySign = dodgeSwaySign,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(state.phase) {
+                            if (state.phase != OnlineBoutPhase.FIGHTING) return@pointerInput
+                            detectTapGestures { offset ->
+                                if (offset.x < size.width * 0.5f) {
+                                    onThrowPunch(PunchType.JAB)
+                                } else {
+                                    onThrowPunch(PunchType.CROSS)
+                                }
+                            }
+                        }
+                        .pointerInput(state.phase) {
+                            if (state.phase != OnlineBoutPhase.FIGHTING) return@pointerInput
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragX = 0f
+                                    dragY = 0f
+                                    swipeHandled = false
+                                },
+                                onDrag = { _, dragAmount ->
+                                    if (swipeHandled) return@detectDragGestures
+                                    dragX += dragAmount.x
+                                    dragY += dragAmount.y
+                                    val threshold = 48f
+                                    if (abs(dragX) > threshold && abs(dragX) > abs(dragY)) {
+                                        swipeHandled = true
+                                        dodgeSwaySign = if (dragX < 0f) 1f else -1f
+                                        onDodge()
+                                    } else if (dragY < -threshold && abs(dragY) > abs(dragX)) {
+                                        swipeHandled = true
+                                        onThrowPunch(PunchType.UPPERCUT)
+                                    }
+                                }
+                            )
+                        }
                 )
+
+                if (state.phase == OnlineBoutPhase.FIGHTING) {
+                    val rawDist = abs(state.myPosX - state.oppPosX)
+                    val distLabel = when {
+                        rawDist <= 0.45f -> "DISTANCIA: CORTA (+CERCA)"
+                        rawDist >= 0.85f -> "DISTANCIA: LEJOS (+ENERGÍA)"
+                        else -> "DISTANCIA: MEDIA"
+                    }
+                    val distColor = when {
+                        rawDist <= 0.45f -> CrimsonCorner
+                        rawDist >= 0.85f -> StaminaEmerald
+                        else -> MutedSteel
+                    }
+                    Surface(
+                        color = ArenaObsidian.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, ArenaBorder),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 10.dp, top = 8.dp)
+                    ) {
+                        Text(
+                            text = distLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = distColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.calloutText.isNotEmpty(),
@@ -240,7 +294,7 @@ fun OnlineFightScreen(
                     exit = fadeOut(),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 18.dp)
+                        .padding(top = 34.dp)
                 ) {
                     val badgeColor = when (state.calloutTone) {
                         CalloutTone.EMERALD -> StaminaEmerald
@@ -264,7 +318,8 @@ fun OnlineFightScreen(
                 }
             }
 
-            // Bottom Fighter Controls
+            // First-Person Controls (Approach/Retreat + Dodge L/R + Guard + 4 Punches)
+            val forwardDir = if (state.myPosX <= state.oppPosX) 1f else -1f
             Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -277,39 +332,17 @@ fun OnlineFightScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     HoldControlButton(
-                        label = "◄ MOVER",
-                        accent = CobaltGlow,
-                        onHoldChange = { held -> onMove(if (held) -1f else 0f) },
+                        label = "▲ ENTRAR",
+                        accent = CrimsonCorner,
+                        onHoldChange = { held -> onMove(if (held) forwardDir else 0f) },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
                     )
-                    Button(
-                        onClick = onDodge,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = ArenaCardElevated,
-                            contentColor = ChampionshipGold
-                        ),
-                        border = BorderStroke(1.dp, ChampionshipGold.copy(alpha = 0.7f)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        Text("ESQUIVAR", style = MaterialTheme.typography.labelMedium)
-                    }
                     HoldControlButton(
-                        label = "GUARDIA",
+                        label = "▼ SALIR",
                         accent = StaminaEmerald,
-                        onHoldChange = onSetGuard,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    )
-                    HoldControlButton(
-                        label = "MOVER ►",
-                        accent = CobaltGlow,
-                        onHoldChange = { held -> onMove(if (held) 1f else 0f) },
+                        onHoldChange = { held -> onMove(if (held) -forwardDir else 0f) },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -320,11 +353,59 @@ fun OnlineFightScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Button(
+                        onClick = {
+                            dodgeSwaySign = 1f
+                            onDodge()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ArenaCardElevated,
+                            contentColor = ChampionshipGold
+                        ),
+                        border = BorderStroke(1.dp, ChampionshipGold.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text("← ESQ", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                    HoldControlButton(
+                        label = "GUARDIA",
+                        accent = StaminaEmerald,
+                        onHoldChange = onSetGuard,
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .height(48.dp)
+                    )
+                    Button(
+                        onClick = {
+                            dodgeSwaySign = -1f
+                            onDodge()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ArenaCardElevated,
+                            contentColor = ChampionshipGold
+                        ),
+                        border = BorderStroke(1.dp, ChampionshipGold.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Text("ESQ →", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     listOf(
                         PunchType.JAB to "JAB",
-                        PunchType.CROSS to "RECTO",
                         PunchType.HOOK to "GANCHO",
-                        PunchType.UPPERCUT to "UPPER"
+                        PunchType.UPPERCUT to "UPPER",
+                        PunchType.CROSS to "RECTO"
                     ).forEach { (punch, label) ->
                         Button(
                             onClick = { onThrowPunch(punch) },
@@ -577,160 +658,6 @@ private fun HoldControlButton(
                 color = if (pressed) ChalkWhite else accent,
                 maxLines = 1
             )
-        }
-    }
-}
-
-@Composable
-private fun OnlineRingCanvas(
-    state: OnlineFightUiState,
-    modifier: Modifier = Modifier
-) {
-    val inf = rememberInfiniteTransition(label = "online_ring_anim")
-    val animPhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1700, easing = LinearEasing), RepeatMode.Restart),
-        label = "breath"
-    )
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-
-        // Arena backdrop
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFF0A0D16), Color(0xFF171E2E), Color(0xFF101522))
-            )
-        )
-
-        // Crowd silhouettes
-        val crowdCols = 18
-        for (i in 0 until crowdCols) {
-            val cx = (i + 0.5f) * (w / crowdCols)
-            val bounce = sin((i * 1.1f + state.crowdExcitement * 6f).toDouble()).toFloat() * 5f
-            drawCircle(
-                color = Color(0xFF232B3D),
-                radius = w * 0.022f,
-                center = Offset(cx, h * 0.22f + bounce)
-            )
-            drawRoundRect(
-                color = Color(0xFF1D2434),
-                topLeft = Offset(cx - w * 0.028f, h * 0.24f + bounce),
-                size = Size(w * 0.056f, h * 0.12f),
-                cornerRadius = CornerRadius(10f, 10f)
-            )
-        }
-
-        // Ring Mat
-        drawRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(Color(0xFF1E293B), Color(0xFF151C2B))
-            ),
-            topLeft = Offset(0f, h * 0.56f),
-            size = Size(w, h * 0.44f)
-        )
-
-        // Ropes
-        listOf(0.36f, 0.44f, 0.52f).forEachIndexed { idx, ratio ->
-            val ropeColor = if (idx == 0) CrimsonCorner else if (idx == 2) CobaltCorner else ChalkWhite.copy(alpha = 0.7f)
-            drawLine(
-                color = ropeColor,
-                start = Offset(0f, h * ratio),
-                end = Offset(w, h * ratio),
-                strokeWidth = 5f
-            )
-        }
-
-        val spriteH = h * 0.52f
-        val myCenterX = w * (0.5f + state.myPosX * 0.40f)
-        val oppCenterX = w * (0.5f + state.oppPosX * 0.40f)
-        val myFacingRight = state.myPosX <= state.oppPosX
-        val oppFacingRight = !myFacingRight
-
-        val myBottomY = h * 0.85f
-        val oppBottomY = h * 0.82f
-        val myBob = kotlin.math.abs(sin(animPhase)) * h * 0.015f
-        val oppBob = kotlin.math.abs(sin(animPhase + 1.4f)) * h * 0.015f
-
-        val resolvedOppGloveColor = state.oppGloveColorOverride ?: state.oppGlove.primaryColor
-        val resolvedMyGloveColor = state.myGloveColorOverride ?: state.myGlove.primaryColor
-
-        // Draw Opponent pixel-art boxer
-        drawPixelArtBoxer(
-            centerX = oppCenterX,
-            bottomY = oppBottomY,
-            spriteHeight = spriteH,
-            facingRight = oppFacingRight,
-            skinBase = state.oppSkinColor,
-            hairColor = state.oppHairColor,
-            trunksColor = state.oppTrunksColor,
-            gloveColor = resolvedOppGloveColor,
-            isGuarding = state.oppGuarding,
-            isDodging = state.oppDodging,
-            isKnockedDown = state.oppHp <= 0f,
-            activePunch = state.oppActivePunch,
-            punchProgress = state.oppPunchProgress,
-            hitFlashAlpha = state.oppHitFlashAlpha,
-            bobOffsetPx = oppBob
-        )
-        if (state.oppGuarding) {
-            val dir = if (oppFacingRight) 1f else -1f
-            drawArc(
-                color = CobaltGlow.copy(alpha = 0.65f),
-                startAngle = if (oppFacingRight) -65f else 115f,
-                sweepAngle = 130f,
-                useCenter = false,
-                topLeft = Offset(oppCenterX + dir * spriteH * 0.04f - spriteH * 0.24f, oppBottomY - spriteH * 0.88f),
-                size = Size(spriteH * 0.48f, spriteH * 0.46f),
-                style = Stroke(width = 5f)
-            )
-        }
-
-        // Draw Local Player pixel-art boxer (same sprite design, differing in gloves & trunks)
-        drawPixelArtBoxer(
-            centerX = myCenterX,
-            bottomY = myBottomY,
-            spriteHeight = spriteH,
-            facingRight = myFacingRight,
-            skinBase = state.mySkinColor,
-            hairColor = state.myHairColor,
-            trunksColor = state.myTrunksColor,
-            gloveColor = resolvedMyGloveColor,
-            isGuarding = state.myGuarding,
-            isDodging = state.myDodging,
-            isKnockedDown = state.myHp <= 0f,
-            activePunch = state.myActivePunch,
-            punchProgress = state.myPunchProgress,
-            hitFlashAlpha = state.hitFlashAlpha,
-            bobOffsetPx = myBob
-        )
-        if (state.myGuarding) {
-            val dir = if (myFacingRight) 1f else -1f
-            drawArc(
-                color = StaminaEmerald.copy(alpha = 0.7f),
-                startAngle = if (myFacingRight) -65f else 115f,
-                sweepAngle = 130f,
-                useCenter = false,
-                topLeft = Offset(myCenterX + dir * spriteH * 0.04f - spriteH * 0.24f, myBottomY - spriteH * 0.88f),
-                size = Size(spriteH * 0.48f, spriteH * 0.46f),
-                style = Stroke(width = 5f)
-            )
-        }
-
-        // Subtle gold pointer arrow above your boxer so you always spot yourself
-        val markerY = myBottomY - spriteH - h * 0.03f + myBob
-        val arrowPath = Path().apply {
-            moveTo(myCenterX, markerY + h * 0.025f)
-            lineTo(myCenterX - w * 0.022f, markerY)
-            lineTo(myCenterX + w * 0.022f, markerY)
-            close()
-        }
-        drawPath(arrowPath, color = ChampionshipGold)
-
-        if (state.hitFlashAlpha > 0.02f) {
-            drawRect(color = CrimsonCorner.copy(alpha = state.hitFlashAlpha * 0.28f))
         }
     }
 }

@@ -8,7 +8,9 @@ import com.example.audio.BoxingSoundEngine
 import com.example.model.CalloutTone
 import com.example.model.FightPhase
 import com.example.model.GloveItem
+import com.example.model.GloveLogo
 import com.example.model.GloveShopCatalog
+import com.example.model.HairStyle
 import com.example.model.HandSide
 import com.example.model.PunchType
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -77,11 +79,27 @@ data class OnlineFightUiState(
     val myTrunksColor: Color = Color(0xFFD62828),
     val myGloveColorOverride: Color? = null,
     val myGloveTrimOverride: Color? = null,
+    val myGloveLogo: GloveLogo = GloveLogo.NONE,
+    val myGloveText: String = "",
     val oppSkinColor: Color = Color(0xFFC47A4C),
     val oppHairColor: Color = Color(0xFF4A2C1D),
     val oppTrunksColor: Color = Color(0xFF1D4ED8),
-    val oppGloveColorOverride: Color? = null
+    val oppGloveColorOverride: Color? = null,
+    val oppHairStyle: HairStyle = HairStyle.FADE_WAVES,
+    val oppGloveTrimOverride: Color? = null,
+    val oppGloveLogo: GloveLogo = GloveLogo.NONE,
+    val oppGloveText: String = ""
 )
+
+fun clampOnlineStep(myPosX: Float, oppPosX: Float, moveStep: Float): Float {
+    val candidate = (myPosX + moveStep).coerceIn(-0.88f, 0.88f)
+    val minSeparation = 0.28f
+    return if (myPosX <= oppPosX) {
+        candidate.coerceAtMost((oppPosX - minSeparation).coerceAtLeast(-0.88f))
+    } else {
+        candidate.coerceAtLeast((oppPosX + minSeparation).coerceAtMost(0.88f))
+    }
+}
 
 class OnlineFightViewModel(
     private val repository: OnlineRepository,
@@ -420,7 +438,7 @@ class OnlineFightViewModel(
                 }
 
                 val moveStep = moveDir * (dt / 1000f) * 1.15f
-                val nextPos = (s.myPosX + moveStep).coerceIn(-0.88f, 0.88f)
+                val nextPos = clampOnlineStep(s.myPosX, s.oppPosX, moveStep)
                 val staminaRate = if (s.myGuarding) 5f else 18f
                 val nextStamina = (s.myStamina + staminaRate * (dt / 1000f)).coerceIn(0f, 100f)
                 val nextRoundTime = (s.roundTimeMs - dt).coerceAtLeast(0L)

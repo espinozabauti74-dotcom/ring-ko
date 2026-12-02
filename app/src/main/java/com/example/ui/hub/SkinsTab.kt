@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SportsMma
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BoxerAppearance
 import com.example.model.BoxerSkinCatalog
 import com.example.model.BoxerSkinOption
+import com.example.model.GloveCustomization
 import com.example.model.GloveItem
 import com.example.ui.components.drawPixelArtBoxer
 import com.example.ui.theme.ArenaBorder
@@ -82,17 +85,68 @@ fun SkinsTab(
     playerName: String,
     appearance: BoxerAppearance,
     equippedGlove: GloveItem,
-    onUpdateAppearance: (BoxerAppearance) -> Unit
+    gloveCustomization: GloveCustomization = GloveCustomization(),
+    selectedSubTab: Int = 0,
+    onSelectSubTab: (Int) -> Unit = {},
+    onUpdateAppearance: (BoxerAppearance) -> Unit,
+    onUpdateGloveCustomization: (GloveCustomization) -> Unit = {}
 ) {
-    var previewGuard by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        ) {
+            listOf(
+                Triple(0, "BOXEADOR", Icons.Default.Person),
+                Triple(1, "GUANTES", Icons.Default.SportsMma)
+            ).forEach { (idx, label, icon) ->
+                val selected = selectedSubTab == idx
+                val tag = if (idx == 0) "skins_subtab_boxer" else "skins_subtab_gloves"
+                OutlinedButton(
+                    onClick = { onSelectSubTab(idx) },
+                    border = BorderStroke(1.5.dp, if (selected) ChampionshipGold else ArenaBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (selected) ChampionshipGold.copy(alpha = 0.18f) else ArenaCard,
+                        contentColor = if (selected) ChampionshipGold else ChalkWhite
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag(tag)
+                ) {
+                    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
 
-    val inf = rememberInfiniteTransition(label = "skin_preview_bob")
-    val animPhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
-        label = "bob"
-    )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (selectedSubTab == 1) {
+            GloveCustomizerSection(
+                equippedGlove = equippedGlove,
+                customization = gloveCustomization,
+                onUpdateCustomization = onUpdateGloveCustomization
+            )
+            return
+        }
+
+        var previewGuard by remember { mutableStateOf(false) }
+
+        val inf = rememberInfiniteTransition(label = "skin_preview_bob")
+        val animPhase by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+            label = "bob"
+        )
 
     LazyColumn(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
@@ -212,7 +266,7 @@ fun SkinsTab(
                                 skinBase = appearance.resolvedSkinColor(),
                                 hairColor = appearance.resolvedHairColor(),
                                 trunksColor = appearance.resolvedTrunksColor(),
-                                gloveColor = equippedGlove.primaryColor,
+                                gloveColor = gloveCustomization.resolvedPrimaryColor(equippedGlove),
                                 isGuarding = previewGuard,
                                 bobOffsetPx = bob
                             )
@@ -350,6 +404,7 @@ fun SkinsTab(
                 }
             )
         }
+    }
     }
 }
 

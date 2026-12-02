@@ -8,6 +8,9 @@ import com.example.data.SettingsRepository
 import com.example.data.UserSettings
 import com.example.model.BoxerAppearance
 import com.example.model.CalloutTone
+import com.example.model.CmbBeltTier
+import com.example.model.CmbTournamentCatalog
+import com.example.model.CmbTournamentProgress
 import com.example.model.DodgeDirection
 import com.example.model.EnemyAttackType
 import com.example.model.EnemyPhase
@@ -15,6 +18,7 @@ import com.example.model.FightPhase
 import com.example.model.FightUiState
 import com.example.model.FighterRoster
 import com.example.model.FloatingCallout
+import com.example.model.GloveCustomization
 import com.example.model.GloveItem
 import com.example.model.HandSide
 import com.example.model.ImpactSpark
@@ -51,11 +55,19 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
     val appearance: StateFlow<BoxerAppearance> = settingsRepository.appearanceFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, BoxerAppearance())
 
+    val gloveCustomization: StateFlow<GloveCustomization> = settingsRepository.gloveCustomizationFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GloveCustomization())
+
+    val tournamentProgress: StateFlow<CmbTournamentProgress> = settingsRepository.tournamentProgressFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CmbTournamentProgress())
+
     private val _sessionRecord = MutableStateFlow(SessionRecord())
     val sessionRecord: StateFlow<SessionRecord> = _sessionRecord.asStateFlow()
 
     private val _uiState = MutableStateFlow(FightUiState())
     val uiState: StateFlow<FightUiState> = _uiState.asStateFlow()
+
+    private var activeTournamentStageIndex: Int = 0
 
     private var loopJob: Job? = null
     private var nextEffectId = 1L
@@ -127,11 +139,83 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateGloveCustomization(customization: GloveCustomization) {
+        viewModelScope.launch {
+            settingsRepository.saveGloveCustomization(customization)
+        }
+    }
+
+    fun resetTournament(tournamentId: String) {
+        viewModelScope.launch {
+            settingsRepository.startOrResetTournament(tournamentId)
+        }
+    }
+
     fun startMatch(fighterId: String) {
+        activeTournamentStageIndex = 0
+        launchSingleMatch(
+            fighterId = fighterId,
+            maxRounds = 10,
+            hpMultiplier = 1f,
+            speedMult = 1f,
+            tournamentId = null,
+            tournamentTitle = null,
+            tournamentStageLabel = null,
+            presentationTitle = "¡NOCHE DE CAMPEONATO!",
+            presentationSubtitle = "COMBATE ESTELAR A 10 ROUNDS • ¡LA HINCHADA LISTOS!",
+            refereeLine = "¡Damas y caballeros, noche de campeonato!"
+        )
+    }
+
+    fun startTournamentMatch(tournamentId: String, forceRestart: Boolean = false) {
+        val spec = CmbTournamentCatalog.byId(tournamentId)
+        val progress = tournamentProgress.value
+        val stage = if (!forceRestart && progress.activeTournamentId == spec.id && !progress.eliminated) {
+            progress.currentStageIndex.coerceIn(0, spec.opponentIds.lastIndex)
+        } else {
+            viewModelScope.launch { settingsRepository.startOrResetTournament(spec.id) }
+            0
+        }
+        activeTournamentStageIndex = stage
+        val opponentId = spec.opponentIds[stage]
+        val stageName = CmbTournamentCatalog.stageLabels.getOrElse(stage) { "COMBATE ${stage + 1}" }
+        val rounds = spec.stageRounds.getOrElse(stage) { 3 }
+        val hpMult = spec.hpMultipliers.getOrElse(stage) { 1f }
+        val speedBoost = spec.speedBoosts.getOrElse(stage) { 1f }
+
+        launchSingleMatch(
+            fighterId = opponentId,
+            maxRounds = rounds,
+            hpMultiplier = hpMult,
+            speedMult = speedBoost,
+            tournamentId = spec.id,
+            tournamentTitle = spec.title,
+            tournamentStageLabel = "$stageName • ${spec.tier.beltName}",
+            presentationTitle = "${spec.title} • $stageName",
+            presentationSubtitle = "EN JUEGO: ${spec.tier.beltName.uppercase()} • $rounds ROUNDS",
+            refereeLine = "¡$stageName del ${spec.title}! ¡En juego el ${spec.tier.beltName}!"
+        )
+    }
+
+    private fun launchSingleMatch(
+        fighterId: String,
+        maxRounds: Int,
+        hpMultiplier: Float,
+        speedMult: Float,
+        tournamentId: String?,
+        tournamentTitle: String?,
+        tournamentStageLabel: String?,
+        presentationTitle: String,
+        presentationSubtitle: String,
+        refereeLine: String
+    ) {
         loopJob?.cancel()
         val fighter = FighterRoster.byId(fighterId)
         val equippedGlove = economy.value.equippedGlove
+        val customGlove = gloveCustomization.value
         val activePlayerName = settings.value.playerName.trim().ifBlank { "Retador" }
+        val scaledMaxHp = (fighter.maxHp * hpMultiplier).coerceAtLeast(150f)
+
         outcomeRecorded = false
         totalFightElapsedMs = 0L
         presentationTimerMs = 4800L
@@ -158,12 +242,19 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
             playerName = activePlayerName,
             fighter = fighter,
             equippedGlove = equippedGlove,
+            gloveCustomization = customGlove,
+            tournamentId = tournamentId,
+            tournamentTitle = tournamentTitle,
+            tournamentStageLabel = tournamentStageLabel,
+            tournamentSpeedMult = speedMult,
+            tournamentCanAdvance = false,
+            wonCmbBelt = null,
             phase = FightPhase.PRESENTATION,
             presentationStep = 0,
-            presentationTitle = "¡NOCHE DE CAMPEONATO!",
-            presentationSubtitle = "COMBATE ESTELAR A 10 ROUNDS • ¡LA HINCHADA LISTOS!",
+            presentationTitle = presentationTitle,
+            presentationSubtitle = presentationSubtitle,
             round = 1,
-            maxRounds = 10,
+            maxRounds = maxRounds,
             roundTimeMs = 45_000L,
             roundDifficultyLabel = roundDifficultyLabel(1),
             introText = "ROUND 1",
@@ -175,15 +266,15 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
             playerPosZ = 0.45f,
             enemyPosX = 0f,
             enemyPosZ = 0.08f,
-            enemyHp = fighter.maxHp,
-            enemyMaxHp = fighter.maxHp,
+            enemyHp = scaledMaxHp,
+            enemyMaxHp = scaledMaxHp,
             crowdExcitement = 0.55f,
-            crowdBannerText = "¡ARENA LLENA!"
+            crowdBannerText = if (tournamentId != null) "¡TORNEO OFICIAL CMB!" else "¡ARENA LLENA!"
         )
         crowdBannerTimerMs = 1800L
         soundEngine.playPresentationFanfare()
         soundEngine.playCrowdCheer(0.75f)
-        soundEngine.announceReferee("¡Damas y caballeros, noche de campeonato!")
+        soundEngine.announceReferee(refereeLine)
         startLoop()
     }
 
@@ -739,8 +830,9 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
     private fun tickEnemyAi(dtMs: Long) {
         val state = _uiState.value
         val fighter = state.fighter
-        // Relentless difficulty & speed scaling across 10 rounds
-        val roundSpeedMult = (1f - (state.round - 1) * 0.06f).coerceAtLeast(0.40f)
+        // Relentless difficulty & speed scaling across rounds + CMB tournament boost
+        val roundSpeedMult = ((1f - (state.round - 1) * 0.06f) / state.tournamentSpeedMult.coerceAtLeast(1f))
+            .coerceAtLeast(0.36f)
         val guardBias = (fighter.guardChance * 0.62f + (state.round - 1) * 0.015f).coerceAtMost(0.65f)
 
         when (state.enemyPhase) {
@@ -1182,13 +1274,6 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
         soundEngine.playBell(doubleRing = true)
         soundEngine.playCrowdCheer(1.0f)
         val currentState = _uiState.value
-        val announcement = when (outcome) {
-            MatchOutcome.KO_WIN -> "¡Nocaut! ¡Victoria para ${currentState.playerName}!"
-            MatchOutcome.KO_LOSS -> "¡Nocaut! ¡Victoria para ${currentState.fighter.name}!"
-            MatchOutcome.DECISION_WIN -> "¡Decisión de los jueces! ¡Ganador, ${currentState.playerName}!"
-            MatchOutcome.DECISION_LOSS -> "¡Decisión de los jueces! ¡Ganador, ${currentState.fighter.name}!"
-        }
-        soundEngine.announceReferee(announcement)
         loopJob?.cancel()
         loopJob = null
         moveInputX = 0f
@@ -1202,13 +1287,36 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
             MatchOutcome.DECISION_LOSS -> (basePurse * 0.40f).toInt().coerceAtLeast(50)
             MatchOutcome.KO_LOSS -> (basePurse * 0.30f).toInt().coerceAtLeast(40)
         }
-        val finalCoins = (rawCoins * state.equippedGlove.coinBonusMultiplier).toInt()
+        val boutCoins = (rawCoins * state.equippedGlove.coinBonusMultiplier).toInt()
+
+        val won = outcome == MatchOutcome.KO_WIN || outcome == MatchOutcome.DECISION_WIN
+        val activeTournId = state.tournamentId
+        val activeSpec = activeTournId?.let { CmbTournamentCatalog.byId(it) }
+        val wonFinalBelt: CmbBeltTier? = if (won && activeSpec != null && activeTournamentStageIndex >= activeSpec.opponentIds.lastIndex) {
+            activeSpec.tier
+        } else {
+            null
+        }
+        val canAdvanceTournament = won && activeSpec != null && activeTournamentStageIndex < activeSpec.opponentIds.lastIndex
+        val totalCoins = boutCoins + if (wonFinalBelt != null && activeSpec != null) activeSpec.prizeCoins else 0
+
+        val announcement = when {
+            wonFinalBelt != null -> "¡Histórico! ¡${currentState.playerName} gana el ${wonFinalBelt.beltName}!"
+            canAdvanceTournament -> "¡Victoria de ${currentState.playerName}! ¡Avanza en el Torneo CMB!"
+            outcome == MatchOutcome.KO_WIN -> "¡Nocaut! ¡Victoria para ${currentState.playerName}!"
+            outcome == MatchOutcome.KO_LOSS -> "¡Nocaut! ¡Victoria para ${currentState.fighter.name}!"
+            outcome == MatchOutcome.DECISION_WIN -> "¡Decisión de los jueces! ¡Ganador, ${currentState.playerName}!"
+            else -> "¡Decisión de los jueces! ¡Ganador, ${currentState.fighter.name}!"
+        }
+        soundEngine.announceReferee(announcement)
 
         _uiState.update {
             it.copy(
                 phase = FightPhase.MATCH_OVER,
                 outcome = outcome,
-                coinsEarned = finalCoins,
+                coinsEarned = totalCoins,
+                tournamentCanAdvance = canAdvanceTournament,
+                wonCmbBelt = wonFinalBelt,
                 isGuarding = false,
                 crowdExcitement = 1.0f
             )
@@ -1217,9 +1325,24 @@ class FightViewModel(application: Application) : AndroidViewModel(application) {
         if (!outcomeRecorded) {
             outcomeRecorded = true
             viewModelScope.launch {
-                settingsRepository.addCoins(finalCoins)
+                if (activeSpec != null) {
+                    when {
+                        wonFinalBelt != null -> {
+                            settingsRepository.completeTournamentAndUnlockBelt(wonFinalBelt, totalCoins)
+                        }
+                        canAdvanceTournament -> {
+                            settingsRepository.addCoins(totalCoins)
+                            settingsRepository.advanceTournamentStage(activeSpec.id, activeTournamentStageIndex + 1)
+                        }
+                        else -> {
+                            settingsRepository.addCoins(totalCoins)
+                            settingsRepository.markTournamentEliminated(activeSpec.id)
+                        }
+                    }
+                } else {
+                    settingsRepository.addCoins(totalCoins)
+                }
             }
-            val won = outcome == MatchOutcome.KO_WIN || outcome == MatchOutcome.DECISION_WIN
             val isKo = outcome == MatchOutcome.KO_WIN
             val defeatedId = state.fighter.id
             _sessionRecord.update { rec ->
